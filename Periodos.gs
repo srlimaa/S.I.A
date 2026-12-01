@@ -31,13 +31,33 @@ function getPeriodosSheet_() {
   return sh;
 }
 
+// Tabela de períodos (A-D da aba "Periodos") guardada no cache por 5 min: evita abrir a planilha mestre a cada chamada.
+// Quando um período é criado ou os links de ocorrências mudam, o cache é apagado (periodosInvalidar_).
+var PER_CACHE_KEY = 'per_tab_v1', _perTab = null;
+function periodosTabela_() {
+  if (_perTab) return _perTab;
+  var cache = CacheService.getScriptCache();
+  try { var v = cache.get(PER_CACHE_KEY); if (v) { _perTab = JSON.parse(v); return _perTab; } } catch(e) {}
+  var data = getPeriodosSheet_().getDataRange().getValues(), tab = [];
+  for (var i = 1; i < data.length; i++) {
+    tab.push({ p: formatPeriodo_(data[i][0]), id: String(data[i][1] || '').trim(), un: String(data[i][2] || '').trim(), uv: String(data[i][3] || '').trim() });
+  }
+  try { cache.put(PER_CACHE_KEY, JSON.stringify(tab), 300); } catch(e2) {}
+  _perTab = tab;
+  return tab;
+}
+function periodosInvalidar_() {
+  _perTab = null;
+  try { CacheService.getScriptCache().remove(PER_CACHE_KEY); } catch(e) {}
+}
+
 function getPeriodos() {
   try {
-    var data = getPeriodosSheet_().getDataRange().getValues();
+    var tab = periodosTabela_();
     var lista = [];
-    for (var i = 1; i < data.length; i++) {
-      var p = formatPeriodo_(data[i][0]);
-      if (p && String(data[i][1]).trim()) lista.push(p);
+    for (var i = 0; i < tab.length; i++) {
+      var p = tab[i].p;
+      if (p && tab[i].id) lista.push(p);
     }
     lista.sort().reverse();                          // mais recente primeiro
     return lista;
@@ -47,10 +67,9 @@ function getPeriodos() {
 // Devolve a planilha do período (o ID nunca vai para o navegador)
 function abrirPlanilhaPeriodo_(periodo) {
   if (!periodo) throw new Error('Nenhum período letivo selecionado.');
-  var data = getPeriodosSheet_().getDataRange().getValues();
-  for (var i = 1; i < data.length; i++) {
-    if (formatPeriodo_(data[i][0]) === String(periodo).trim())
-      return SpreadsheetApp.openById(String(data[i][1]).trim());
+  var tab = periodosTabela_();
+  for (var i = 0; i < tab.length; i++) {
+    if (tab[i].p === String(periodo).trim() && tab[i].id) return SpreadsheetApp.openById(tab[i].id);
   }
   throw new Error('Período letivo "' + periodo + '" não encontrado.');
 }
@@ -94,6 +113,7 @@ function criarPeriodo(periodo, planilhaId, adminId) {
     prepararPlanilhaPeriodo_(ss);
     try { ccPrepararRegistros_(ss); } catch(e2) {}   // Call Center: cria na mesma planilha as abas CC_REGISTROS e CC_RESPONSAVEIS
     gravarPeriodo_(getPeriodosSheet_(), periodo, planilhaId);
+    periodosInvalidar_();
     try { ccPerSheet_(); } catch(e3) {}             // garante as colunas E e F (Base Geral e Planilha Call Center) na aba Periodos
     return { success: true, periodo: periodo };
   } catch(e) { return { success: false, message: e.message }; }
