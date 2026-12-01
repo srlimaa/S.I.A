@@ -1,8 +1,15 @@
 <script>
-// PERÍODO LETIVO e PREFERÊNCIAS (cliente): seleção do período, entrada no sistema escolhido, links de planilhas e cadastro de períodos.
-// No Call Center a lista vem dos semestres cadastrados nele; no Atendimentos, da aba Periodos.
 /* ── Período letivo ── */
-// Mostra a tela de seleção de período.
+// Lista de períodos guardada no navegador: aparece na hora (como no Call Center) e é conferida em segundo plano.
+var PERIODOS_LISTA=null;
+(function(){try{var v=JSON.parse(localStorage.getItem('periodos_lista')||'null');if(Array.isArray(v)&&v.length)PERIODOS_LISTA=v;}catch(e){}})();
+function guardarPeriodos(l){
+  PERIODOS_LISTA=l;try{localStorage.setItem('periodos_lista',JSON.stringify(l));}catch(e){}
+}
+function precarregarPeriodos(cb){      // chamada logo ao abrir a página: quando a pessoa chega à seleção, a lista já está pronta
+  google.script.run.withSuccessHandler(function(l){if(l&&l.length)guardarPeriodos(l);if(cb)cb(l);}).withFailureHandler(function(){if(cb)cb(null);}).getPeriodos();
+}
+setTimeout(function(){precarregarPeriodos();},0);
 function abrirSelecaoPeriodo(){
   document.getElementById('appScreen').style.display='none';
   document.getElementById('ccScreen').style.display='none';
@@ -12,11 +19,11 @@ function abrirSelecaoPeriodo(){
   document.getElementById('fbPeriodoSel').style.display='none';
   carregarPeriodos(PERIODO);
 }
-// Preenche o seletor de período (Call Center: lista rápida do login conferida em segundo plano).
 function carregarPeriodos(selecionar){
   var sel=document.getElementById('periodoSelect');
-  sel.innerHTML='<option>Carregando...</option>';
+  if(!(PERIODOS_LISTA&&PERIODOS_LISTA.length))sel.innerHTML='<option>Carregando...</option>';
   function preencher(lista){
+    carregarPeriodos._ult=lista;
     if(!lista||!lista.length){sel.innerHTML='<option value="">Nenhum período cadastrado</option>';return;}
     var prev=sel.value;                                        // mantém a escolha do usuário se a lista for atualizada depois
     sel.innerHTML=lista.map(function(p){return '<option value="'+escHtml(p)+'">'+escHtml(p)+'</option>';}).join('');
@@ -24,9 +31,11 @@ function carregarPeriodos(selecionar){
     if(atual&&lista.indexOf(atual)!==-1)sel.value=atual;
   }
   function doRegistro(){
+    var tinha=PERIODOS_LISTA&&PERIODOS_LISTA.length;
+    if(tinha)preencher(PERIODOS_LISTA);                        // aparece na hora; a conferência abaixo atualiza se mudou
     google.script.run
-      .withSuccessHandler(preencher)
-      .withFailureHandler(function(){sel.innerHTML='<option value="">Falha ao carregar</option>';})
+      .withSuccessHandler(function(l){if(l&&l.length)guardarPeriodos(l);if(l&&l.length&&(!tinha||l.join()!==(carregarPeriodos._ult||[]).join()))preencher(l);})
+      .withFailureHandler(function(){if(!tinha)sel.innerHTML='<option value="">Falha ao carregar</option>';})
       .getPeriodos();
   }
   if(SISTEMA==='cc'&&CC_SESSAO&&CC_SESSAO.token){            // no Call Center, só os semestres cadastrados nele
@@ -43,7 +52,6 @@ function carregarPeriodos(selecionar){
       .ccApi(CC_SESSAO.token,'boot',{});
   }else doRegistro();
 }
-// Admin: carrega os links das planilhas de ocorrências do período escolhido (Configurações > Planilhas).
 function carregarLinks(){
   if(!USUARIO||USUARIO.perfil!=='Admin')return;
   var p=document.getElementById('lkPeriodo').value;
@@ -59,7 +67,6 @@ function carregarLinks(){
     })
     .getLinksOcorrencias(p,USUARIO.id);
 }
-// Admin: salva os links de ocorrências do período.
 function salvarLinks(){
   var p=document.getElementById('lkPeriodo').value;
   if(!p){showFeedback('fbLinks','Selecione um período.',false);return;}
@@ -71,7 +78,6 @@ function salvarLinks(){
     .withFailureHandler(function(err){showFeedback('fbLinks','Erro: '+((err&&err.message)||'falha ao conectar.'),false);})
     .salvarLinksOcorrencias(p,document.getElementById('lk_unileao').value,document.getElementById('lk_univs').value,USUARIO.id);
 }
-// Abre o painel Planilhas: lista os períodos (a planilha do Call Center não é mais informada aqui).
 function lkIniciar(){
   var sel=document.getElementById('lkPeriodo');sel.innerHTML='<option>Carregando...</option>';
   google.script.run.withSuccessHandler(function(lista){
@@ -81,7 +87,6 @@ function lkIniciar(){
     carregarLinks();
   }).getPeriodos();
 }
-// Admin: botão de migração. Confirma, chama migrarCallCenterAdmin (CallCenterMigracao.gs) e mostra o relatório linha a linha.
 function lkMigrarCC(){
   if(!confirm('Copiar os dados da planilha antiga do Call Center para a estrutura do Atendimentos? Nada é apagado na planilha antiga.'))return;
   var btn=document.getElementById('btnMigrarCC');btn.disabled=true;btn.textContent='Migrando... aguarde';
@@ -95,7 +100,6 @@ function lkMigrarCC(){
     .withFailureHandler(function(err){liberar();showFeedback('fbCC','Erro: '+((err&&err.message)||'falha ao conectar.'),false);})
     .migrarCallCenterAdmin(USUARIO.id);
 }
-// Lista os períodos cadastrados (painel Períodos letivos).
 function perListar(){
   var box=document.getElementById('perLista');box.innerHTML='<p class="vc-vazio">Carregando...</p>';
   google.script.run.withSuccessHandler(function(lista){
@@ -103,22 +107,17 @@ function perListar(){
       return '<div class="vc-item"><span>📅 '+escHtml(p)+(p===PERIODO?' <small style="color:var(--cinza);">(em uso)</small>':'')+'</span></div>';}).join(''):'<p class="vc-vazio">Nenhum período cadastrado.</p>';
   }).getPeriodos();
 }
-// Marca o tema atual no painel Tema.
 function prefAtualizar(){
   document.querySelectorAll('#prefTemaSeg button').forEach(function(b){b.classList.toggle('active',b.getAttribute('data-t')===temaAtual());});
 }
-// Aplica e guarda o tema escolhido no navegador.
 function prefTema(t){aplicarTema(t);try{localStorage.setItem('tema',t);}catch(e){}}
-// Atalhos do menu das configurações: trocar semestre e trocar sistema.
 function prefTrocarPeriodo(){fecharConfig();abrirSelecaoPeriodo();}
 function prefTrocarSistema(){fecharConfig();ABERTO=null;SISTEMA=null;mostrarSistemas();}
-// Botão Continuar da tela de período.
 function confirmarPeriodo(){
   var p=document.getElementById('periodoSelect').value;
   if(!p){showFeedback('fbPeriodoSel','Selecione um período letivo.',false);return;}
   entrarPeriodo(p);
 }
-// Define o período, guarda o estado e abre o app (Atendimentos) ou o Call Center; limpa caches se o período mudou.
 function entrarPeriodo(p){
   if(p!==PERIODO){HISTORICO_CACHE=[];INDICADORES_CACHE={};RANQUE_DADOS=null;}
   PERIODO=p;
@@ -130,14 +129,12 @@ function entrarPeriodo(p){
   document.getElementById('appScreen').style.display='block';
   aplicarPermissoes();carregarAvatares();carregarColabsVirtual();carregarAssuntosExtra();carregarSemestresExtra();showSection('registro');
 }
-// Botão Voltar: retorna para onde o usuário estava.
 function voltarDoPeriodo(){
   document.getElementById('periodoScreen').style.display='none';
   if(ABERTO==='registro')document.getElementById('appScreen').style.display='block';
   else if(ABERTO==='cc')document.getElementById('ccScreen').style.display='flex';
   else mostrarSistemas();
 }
-// Admin: cadastra um novo período (criarPeriodo no servidor).
 function adicionarPeriodo(){
   var periodo=document.getElementById('np_periodo').value.trim();
   var planilha=document.getElementById('np_planilha').value.trim();
