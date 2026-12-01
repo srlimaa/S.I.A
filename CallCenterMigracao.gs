@@ -1,5 +1,3 @@
-// Chamado por: botão em Configurações > Planilhas (lkMigrarCC em js_periodos.html > migrarCallCenterAdmin) ou manualmente pelo editor (migrarCallCenter).
-// Depende de CallCenterBase.gs (ccAba_, ccTab_, ccSems_, ccSemSalvar_, ccSsReg_, ccEnsure_) e de CC_HEAD para as colunas de cada aba.
 // ══════════════════════════════════════════════════════════════════════
 // CALL CENTER — migração ÚNICA dos dados da planilha antiga do Call Center para a estrutura do Atendimentos.
 //   • CONFIG, OPCOES e USUARIOS  → abas CC_CONFIG, CC_OPCOES e CC_USUARIOS da planilha mestre
@@ -11,7 +9,6 @@
 // ══════════════════════════════════════════════════════════════════════
 
 // Para rodar pelo editor do Apps Script: escolha "migrarCallCenter" e clique em Executar (o resultado vai para o Registro de execução)
-// Execução manual: roda a migração e grava o relatório no Registro de execução.
 function migrarCallCenter() {
   var r = ccMigrar_();
   Logger.log(r.message + '\n' + r.linhas.join('\n'));
@@ -19,7 +16,6 @@ function migrarCallCenter() {
 }
 
 // Para o botão em ⚙️ › Planilhas (somente Admin)
-// Execução pelo botão: só Admin; devolve a mensagem e as linhas do relatório para a tela.
 function migrarCallCenterAdmin(adminId) {
   try {
     if (!ehAdmin_(adminId)) return { success: false, message: 'Apenas Admin pode migrar os dados.' };
@@ -28,7 +24,6 @@ function migrarCallCenterAdmin(adminId) {
   } catch (e) { return { success: false, message: e.message }; }
 }
 
-// Lê uma aba da planilha antiga como lista de objetos (datas viram texto), ignorando linhas vazias.
 function ccLerAntiga_(ss, nome) {
   var sh = ss.getSheetByName(nome);
   if (!sh || sh.getLastRow() < 1) return [];
@@ -41,7 +36,6 @@ function ccLerAntiga_(ss, nome) {
 }
 
 // Acrescenta em lote as linhas (objetos) que ainda não existem na aba de destino. Devolve quantas foram copiadas.
-// Acrescenta em lote as linhas que ainda não existem no destino (comparando pela chave informada). Devolve quantas copiou.
 function ccMesclar_(nome, linhas, chave, ss) {
   var tem = {}, sh = ccAba_(nome, ss);
   ccTab_(nome, ss).forEach(function(r) { tem[chave(r)] = 1; });
@@ -56,9 +50,6 @@ function ccMesclar_(nome, linhas, chave, ss) {
   return novos.length;
 }
 
-// Faz a migração: CONFIG, OPCOES e USUARIOS vão para a planilha mestre; links de Base Geral e Call Center de cada semestre vão para a aba Periodos;
-// REGISTROS e RESPONSAVEIS (da planilha principal ou da planilha própria do semestre) vão para a planilha do período.
-// Só copia semestres que já existem em Períodos letivos; os demais geram aviso. Usa trava (lock) e limpa as memórias ao final.
 function ccMigrar_() {
   var L = [], lock = LockService.getScriptLock();
   lock.waitLock(30000);
