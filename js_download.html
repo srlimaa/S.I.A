@@ -366,7 +366,7 @@ function expMsg(id,txt,ok){
   clearTimeout(el._t);if(ok&&txt.indexOf('✔')===0)el._t=setTimeout(function(){el.textContent='';},6000);
 }
 function txtFiltroDatas(sem,de,ate){
-  if(sem)return 'Semestre '+PERIODO+' ('+semestreTexto(PERIODO)+')';
+  if(sem)return (typeof SEM_ATUAL!=='undefined'&&SEM_ATUAL!=='todos')?'Semestre '+SEM_ATUAL:'Todos os semestres (por período letivo)';
   if(de||ate)return 'De '+(de?de.split('-').reverse().join('/'):'início')+' até '+(ate?ate.split('-').reverse().join('/'):'hoje');
   return 'Todas as datas';
 }
