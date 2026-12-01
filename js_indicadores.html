@@ -1,8 +1,5 @@
 <script>
-// INDICADORES (cliente): tabela por data (ou mês/semestre), atividade e colaborador, com filtros e a janela Semana.
-// Os números vêm de getIndicadores (cache INDICADORES_CACHE). As funções de agrupamento e datas são reaproveitadas por Ranque e Reunião.
 /* ══════════ INDICADORES ══════════ */
-// Busca os indicadores do período e mostra avisos de leitura das planilhas.
 function carregarIndicadores(){
   document.getElementById('indicadoresContainer').innerHTML='<p class="ind-msg">Carregando indicadores...</p>';
   google.script.run
@@ -18,7 +15,6 @@ function carregarIndicadores(){
     })
     .getIndicadores(PERIODO);
 }
-// Preenche os filtros de mês e colaborador com o que existe nos dados.
 function preencherFiltrosInd(data){
   // Popula multi-select de Meses
   var mesesSet={};
@@ -55,14 +51,12 @@ function preencherFiltrosInd(data){
   // Atividades já estão fixas no HTML; sincroniza label
   syncMsLabel('msAtiv');
 }
-// Converte MM/AAAA em "Mês/AAAA" por extenso.
 function mesesLabel(mmaaaa){
   var mn=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   var p=mmaaaa.split('/');return mn[parseInt(p[0],10)-1]+'/'+p[1];
 }
-// Botão Limpar.
 function limparFiltrosInd(){
-  IND_SEM=false;atualizarBotaoSem('btnSemInd',false);
+  IND_SEM=false;IND_SEM_SEL='todos';SEM_ATUAL='todos';indSemRotulo();atualizarBotaoSem('btnSemInd',false);
   document.getElementById('filtroIndDataDe').value='';
   document.getElementById('filtroIndDataAte').value='';
   setMsAll('msMes',true);
@@ -70,19 +64,15 @@ function limparFiltrosInd(){
   setMsAll('msColab',true);
   renderIndicadores();
 }
-// Converte DD/MM/AAAA em Date.
 function parseDateBR(strBR){
   var p=strBR.split('/');
   if(p.length!==3)return null;
   return new Date(parseInt(p[2]),parseInt(p[1])-1,parseInt(p[0]));
 }
-// Ordem das atividades nas tabelas.
 var ORDEM_ATIV=['Presencial','Ramal','E-mail','Conversa Atribuída','Conversa Fechada','Ocorrência UNILEÃO','Anexo UNILEÃO','Ocorrência UNIVS','Anexo UNIVS','Call Center'];
-// Cor de cada atividade nos gráficos.
 var ATIV_COR={'Presencial':'#16a34a','Ramal':'#2563eb','E-mail':'#ea580c','Conversa Atribuída':'#7c3aed','Conversa Fechada':'#db2777',
   'Ocorrência UNILEÃO':'#0891b2','Anexo UNILEÃO':'#ca8a04','Ocorrência UNIVS':'#475569','Anexo UNIVS':'#65a30d','Call Center':'#8b1e2d'};
 // Datas (DD/MM/AAAA) que passam nos filtros de período e mês, da mais recente para a mais antiga
-// Datas que passam nos filtros De/Até e mês, da mais recente para a mais antiga.
 function datasFiltradas(ind,de,ate,meses){
   var limDe=de?new Date(de+'T00:00:00'):null,limAte=ate?new Date(ate+'T00:00:00'):null;
   return Object.keys(ind).filter(function(d){
@@ -98,16 +88,79 @@ function datasFiltradas(ind,de,ate,meses){
     return new Date(pb[2],pb[1]-1,pb[0])-new Date(pa[2],pa[1]-1,pa[0]);   // mais recente primeiro
   });
 }
-// Controle de filtros: se o usuário mexeu nos meses; e se o modo Semestre está ligado em Indicadores e Reunião.
 var MES_TOQUE={},IND_SEM=false,REU_SEM=false;
-// Quantidade de meses disponíveis no filtro.
+/* ── Filtro Semestre: mostra todos os semestres (de todos os períodos) pela data de cada registro ── */
+var INDICADORES_TODOS=null,INDICADORES_SEM_DADOS=null;      // {base: INDICADORES_CACHE no momento da carga, res: dados de todos os períodos}
+function dadosInd(sem){
+  if(!sem)return INDICADORES_CACHE;
+  return (INDICADORES_TODOS&&INDICADORES_TODOS.base===INDICADORES_CACHE)?INDICADORES_TODOS.res:null;   // recarregou/alterou os dados: busca de novo
+}
+function carregarTodosSemestres(cb){
+  if(dadosInd(true)){cb();return;}
+  var base=INDICADORES_CACHE;
+  // um período por chamada, todas ao mesmo tempo (bem mais rápido do que ler um período depois do outro no servidor)
+  function montar(lista){
+    var por={},cols={},avisos=[],soma={},resto=lista.length,falhou=false;
+    if(!resto){INDICADORES_TODOS={base:base,res:base};cb();return;}
+    function fim(){
+      if(base!==INDICADORES_CACHE)return;
+      lista.forEach(function(p){
+        var r=por[p];if(!r)return;
+        Object.keys(r).forEach(function(d){
+          if(!soma[d])soma[d]={};
+          Object.keys(r[d]).forEach(function(t){
+            if(!soma[d][t])soma[d][t]={};
+            Object.keys(r[d][t]).forEach(function(c){soma[d][t][c]=(soma[d][t][c]||0)+r[d][t][c];});
+          });
+        });
+      });
+      var res=Object.keys(por).length?{indicadores:soma,porPeriodo:por,colaboradores:Object.keys(cols).sort(),avisos:avisos}:base;
+      INDICADORES_TODOS={base:base,res:res};
+      acrescentarColabs('msColab',res.colaboradores||[]);
+      cb();
+    }
+    lista.forEach(function(p){
+      google.script.run
+        .withSuccessHandler(function(r){
+          if(r&&!r.error&&r.indicadores){por[p]=r.indicadores;(r.colaboradores||[]).forEach(function(c){cols[c]=1;});(r.avisos||[]).forEach(function(a){avisos.push(a);});}
+          else if(r&&r.error)avisos.push('Período '+p+': '+r.error);
+          if(--resto===0)fim();
+        })
+        .withFailureHandler(function(){if(--resto===0)fim();})
+        .getIndicadoresProprio(p);
+    });
+  }
+  if(PERIODOS_LISTA&&PERIODOS_LISTA.length)montar(PERIODOS_LISTA);
+  else precarregarPeriodos(function(l){montar((l&&l.length)?l:[PERIODO]);});
+}
+// colaboradores que só existem em outros períodos entram no filtro (marcados)
+function acrescentarColabs(id,lista){
+  var dd=document.getElementById(id);if(!dd)return;
+  var ja={};[].forEach.call(dd.querySelectorAll('input[type=checkbox][value]'),function(cb){ja[cb.value]=true;});
+  var novo=false;
+  lista.forEach(function(c){
+    if(ja[c])return;novo=true;
+    var div=document.createElement('div');div.className='ms-option';
+    var cb=document.createElement('input');cb.type='checkbox';cb.value=c;cb.checked=true;
+    cb.addEventListener('change',function(){syncMsLabel(id);});
+    div.appendChild(cb);div.appendChild(document.createTextNode(' '+c));dd.appendChild(div);
+  });
+  if(novo)syncMsLabel(id);
+}
+// Todas as datas dos dados, da mais recente para a mais antiga (semestre = todos os períodos)
+function datasTodas(ind){return ordenarDatasDesc(Object.keys(ind));}
+// Semestre = período letivo em cuja planilha o registro foi lançado (não a data): porPeriodo vem do servidor
+function gruposSemestres(data){
+  var pp=data.porPeriodo||{};
+  if(!Object.keys(pp).length){pp={};pp[PERIODO]=data.indicadores||{};}
+  return Object.keys(pp).sort().reverse().filter(function(p){return Object.keys(pp[p]).length>0;}).map(function(p){
+    return {rot:p,arq:p,curto:p,datas:ordenarDatasDesc(Object.keys(pp[p])),ind:pp[p]};});
+}
 function totalMesesOpcoes(id){return document.getElementById(id).querySelectorAll('input[type=checkbox][value]').length;}
-// Ordena datas DD/MM/AAAA da mais recente para a mais antiga.
 function ordenarDatasDesc(l){
   return l.sort(function(a,b){var pa=a.split('/'),pb=b.split('/');return new Date(pb[2],pb[1]-1,pb[0])-new Date(pa[2],pa[1]-1,pa[0]);});
 }
 // Datas do semestre do período (AAAA.1 = janeiro a junho · AAAA.2 = julho a dezembro)
-// Datas do semestre do período (.1 = janeiro a junho; .2 = julho a dezembro).
 function datasSemestre(ind,periodo){
   var m=String(periodo||'').match(/^(\d{4})\.([12])$/);
   return ordenarDatasDesc(Object.keys(ind).filter(function(d){
@@ -117,27 +170,23 @@ function datasSemestre(ind,periodo){
     return m[2]==='1'?(mes>=1&&mes<=6):(mes>=7&&mes<=12);
   }));
 }
-// Texto do semestre (ex.: julho a dezembro de 2026).
 function semestreTexto(periodo){
   var m=String(periodo||'').match(/^(\d{4})\.([12])$/);
   return m?(m[2]==='1'?'janeiro a junho':'julho a dezembro')+' de '+m[1]:'';
 }
 // dia = uma linha por data · mes = um total por mês selecionado · semestre = um único total
-// Decide se a tabela mostra um total por dia, por mês ou do semestre.
 function modoAgrupamento(sem,mesesSel,totalOpc,toque){
   if(sem)return 'semestre';
   if(mesesSel.length>0&&(mesesSel.length<totalOpc||toque))return 'mes';
   return 'dia';
 }
-// Rótulo curto do mês (ex.: Jul/26).
 function mesCurto(k){var mn=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'],p=k.split('/');return mn[parseInt(p[0],10)-1]+'/'+p[1].slice(2);}
-// Agrupa as datas conforme o modo (dia, mês, semestre ou semana).
 function gruposDeDatas(datas,modo){
   if(modo==='semana'){                 // soma dos dias escolhidos em uma única linha por atividade
     var o=ordenarDatasDesc(datas.slice()),fim=o[0],ini=o[o.length-1],a=function(d){var p=d.split('/');return p[2]+'-'+p[1]+'-'+p[0];};
     return [{rot:ini+' a '+fim,arq:'semana_'+a(ini)+'_a_'+a(fim),curto:'Semana',datas:datas}];
   }
-  if(modo==='semestre')return [{rot:PERIODO,arq:String(PERIODO),curto:String(PERIODO),datas:datas}];
+  if(modo==='semestre')return gruposSemestres(INDICADORES_SEM_DADOS||{});   // um total por período letivo (todos)
   if(modo==='mes'){
     var mapa={},ordem=[];
     datas.forEach(function(d){var p=d.split('/'),k=p[1]+'/'+p[2];if(!mapa[k]){mapa[k]=[];ordem.push(k);}mapa[k].push(d);});
@@ -145,52 +194,81 @@ function gruposDeDatas(datas,modo){
   }
   return datas.map(function(d){return {rot:d,arq:dataArquivo(d),curto:d.slice(0,5),datas:[d]};});
 }
-// Títulos da primeira coluna conforme o modo.
 function rotuloModo(modo){
   return modo==='mes'?{col:'Mês',titulo:'Mês'}:modo==='semestre'?{col:'Semestre',titulo:'Semestre'}:modo==='semana'?{col:'Semana',titulo:'Semana'}:{col:'Data',titulo:'Data'};
 }
-// Aviso exibido quando o modo é mês ou semestre.
 function textoModo(modo){
   if(modo==='mes')return '📅 Mostrando o total de cada mês selecionado, sem separar por data.';
-  if(modo==='semestre')return '📅 Semestre '+PERIODO+' ('+semestreTexto(PERIODO)+') em um único total.';
+  if(modo==='semestre')return '📅 Total de cada período letivo (semestre), conforme a planilha em que cada registro foi lançado.';
   return '';
 }
-// Lê os filtros atuais da tela.
 function filtrosInd(){
   return {de:document.getElementById('filtroIndDataDe').value,ate:document.getElementById('filtroIndDataAte').value,
           meses:getMsValues('msMes'),ativs:getMsValues('msAtiv'),colabs:getMsValues('msColab'),
           sem:IND_SEM,totalMeses:totalMesesOpcoes('msMes'),toque:!!MES_TOQUE.msMes};
 }
-// Liga/desliga o destaque do botão Semestre.
 function atualizarBotaoSem(id,on){var b=document.getElementById(id);if(b)b.classList.toggle('on',!!on);}
-// Botão Filtrar.
-function filtrarInd(){IND_SEM=false;atualizarBotaoSem('btnSemInd',false);renderIndicadores();}
-// Botão Semestre (total do semestre inteiro).
+function filtrarInd(){IND_SEM=false;IND_SEM_SEL='todos';SEM_ATUAL='todos';indSemRotulo();atualizarBotaoSem('btnSemInd',false);renderIndicadores();}
+var IND_SEM_SEL='todos',IND_SEM_T=0,SEM_ATUAL='todos';
+function indSemAplicar(v){
+  if(v===null){IND_SEM=false;IND_SEM_SEL='todos';}
+  else{IND_SEM=true;IND_SEM_SEL=v;document.getElementById('filtroIndDataDe').value='';document.getElementById('filtroIndDataAte').value='';setMsAll('msMes',true);}
+  SEM_ATUAL=IND_SEM_SEL;indSemRotulo();atualizarBotaoSem('btnSemInd',IND_SEM);renderIndicadores();
+}
+function indSemRotulo(){
+  var b=document.getElementById('btnSemInd');if(!b)return;
+  if(!b.dataset.orig)b.dataset.orig=b.textContent;
+  b.textContent=IND_SEM?'📅 Semestre: '+(IND_SEM_SEL==='todos'?'todos':IND_SEM_SEL):b.dataset.orig;
+}
+function indSemFechar(){var m=document.getElementById('indSemMenu');if(m)m.remove();}
+document.addEventListener('click',function(e){if(!(e.target.closest&&e.target.closest('#btnSemInd,#indSemMenu')))indSemFechar();});
+window.addEventListener('scroll',function(e){if(e.target===document&&Date.now()-IND_SEM_T>500)indSemFechar();},true);
+// O botão Semestre abre a escolha: todos os semestres ou um semestre específico
 function indSemestre(){
-  IND_SEM=!IND_SEM;
-  if(IND_SEM){document.getElementById('filtroIndDataDe').value='';document.getElementById('filtroIndDataAte').value='';setMsAll('msMes',true);}
-  atualizarBotaoSem('btnSemInd',IND_SEM);renderIndicadores();
+  var b=document.getElementById('btnSemInd');if(!b)return;
+  if(document.getElementById('indSemMenu')){indSemFechar();return;}
+  IND_SEM_T=Date.now();
+  var m=document.createElement('div');m.id='indSemMenu';m.className='dl-menu open dl-flut';
+  m.innerHTML='<button type="button" disabled>⏳ Carregando semestres...</button>';
+  m.onclick=function(ev){ev.stopPropagation();var bt=ev.target.closest('button[data-v]');if(!bt)return;var v=bt.getAttribute('data-v');indSemFechar();indSemAplicar(v==='__off'?null:v);};
+  document.body.appendChild(m);
+  m.style.position='fixed';m.style.zIndex='10000';m.style.right='auto';m.style.bottom='auto';
+  function pos(){var r=b.getBoundingClientRect(),w=m.offsetWidth,h=m.offsetHeight;
+    m.style.left=Math.max(8,Math.min(r.left,window.innerWidth-w-8))+'px';
+    m.style.top=(r.bottom+4+h>window.innerHeight&&r.top-h-4>0?r.top-h-4:r.bottom+4)+'px';}
+  pos();
+  function preencherMenu(lista){
+    if(!document.getElementById('indSemMenu'))return;
+    var gs=(lista||[]).slice().map(String).sort().reverse();
+    m.innerHTML='<button type="button" data-v="todos">'+(IND_SEM&&IND_SEM_SEL==='todos'?'✔ ':'')+'📚 Todos os semestres</button>'+
+      gs.map(function(r){return '<button type="button" data-v="'+r+'">'+(IND_SEM&&IND_SEM_SEL===r?'✔ ':'')+'📅 Semestre '+r+'</button>';}).join('')+
+      (IND_SEM?'<button type="button" data-v="__off">✕ Remover filtro de semestre</button>':'');
+    pos();
+  }
+  if(PERIODOS_LISTA&&PERIODOS_LISTA.length)preencherMenu(PERIODOS_LISTA);      // as opções aparecem na hora; os dados só são lidos depois da escolha
+  else precarregarPeriodos(function(l){preencherMenu((l&&l.length)?l:[PERIODO]);});
 }
 // Calcula os números da tabela de Indicadores (usado na tela, no Excel e nas imagens)
-// Calcula os números da tabela; é usado na tela, no Excel e nas imagens.
 function modeloIndicadores(f,forcarModo){
-  var data=INDICADORES_CACHE;
+  var data=f.sem?dadosInd(true):INDICADORES_CACHE;INDICADORES_SEM_DADOS=f.sem?data:null;
+  if(f.sem&&!data)return {vazio:'carregando'};
   if(!data||!data.indicadores)return {vazio:'sem-dados'};
   var ind=data.indicadores,allColabs=data.colaboradores||[];
   var cols=f.colabs.length>0?allColabs.filter(function(c){return f.colabs.indexOf(c)!==-1;}):allColabs;
   var modo=forcarModo||modoAgrupamento(f.sem,f.meses,f.totalMeses,f.toque);
-  var datas=f.sem?datasSemestre(ind,PERIODO):datasFiltradas(ind,f.de,f.ate,f.meses);
+  var datas=f.sem?datasTodas(ind):datasFiltradas(ind,f.de,f.ate,f.meses);
   if(datas.length===0||cols.length===0)return {vazio:'filtros'};
   // dias que realmente têm dados nas atividades selecionadas (é o que conta para saber se há "mais de uma data")
   var comDados=datas.filter(function(d){return ORDEM_ATIV.some(function(a){return (f.ativs.length===0||f.ativs.indexOf(a)!==-1)&&!!ind[d][a];});});
   if(modo==='semana'){if(comDados.length===0)return {vazio:'filtros'};datas=comDados;}
   var grupos=gruposDeDatas(datas,modo);
+  if(modo==='semestre'&&IND_SEM_SEL!=='todos')grupos=grupos.filter(function(g){return g.rot===IND_SEM_SEL;});   // só o semestre escolhido
   var total={__total:0};cols.forEach(function(c){total[c]=0;});
   var dias=[];
   grupos.forEach(function(g){
     var ativs=ORDEM_ATIV.filter(function(a){
       if(f.ativs.length>0&&f.ativs.indexOf(a)===-1)return false;
-      return g.datas.some(function(d){return !!ind[d][a];});
+      return g.datas.some(function(d){return !!(g.ind||ind)[d][a];});
     });
     if(ativs.length===0)return;
     var sub={__total:0};cols.forEach(function(c){sub[c]=0;});
@@ -198,7 +276,7 @@ function modeloIndicadores(f,forcarModo){
       var vals={},rowT=0;
       cols.forEach(function(c){
         var v=0;
-        g.datas.forEach(function(d){if(ind[d][ativ]&&ind[d][ativ][c])v+=parseInt(ind[d][ativ][c])||0;});
+        g.datas.forEach(function(d){var I=(g.ind||ind)[d];if(I[ativ]&&I[ativ][c])v+=parseInt(I[ativ][c])||0;});
         vals[c]=v;sub[c]+=v;total[c]+=v;rowT+=v;
       });
       sub.__total+=rowT;total.__total+=rowT;
@@ -211,7 +289,6 @@ function modeloIndicadores(f,forcarModo){
   return {cols:cols,dias:dias,total:total,modo:modo,rotCol:rot.col,rotTitulo:rot.titulo,nDatas:comDados.length,
           ocultarTotal:(modo!=='dia'&&dias.length===1)};   // um único grupo: o "Total geral" repetiria o total do grupo
 }
-// Monta o HTML da tabela com subtotais e total geral.
 function htmlTabelaIndicadores(m){
   var cols=m.cols;
   var html='<table class="ind-table"><thead><tr><th>'+m.rotCol+'</th><th>Atividade</th>';
@@ -236,28 +313,27 @@ function htmlTabelaIndicadores(m){
   }
   return html+'</tbody></table>';
 }
-// Desenha a tabela e a janela Semana.
 function renderIndicadores(){
   var cont=document.getElementById('indicadoresContainer');
   var f=filtrosInd(),m=modeloIndicadores(f);
   var info=document.getElementById('indModoInfo');
+  if(m.vazio==='carregando'){cont.innerHTML='<p class="ind-msg">Carregando todos os semestres...</p>';info.style.display='none';
+    carregarTodosSemestres(function(){if(IND_SEM)renderIndicadores();});return;}
   if(m.vazio==='sem-dados'){cont.innerHTML='<p class="ind-msg">Sem dados para exibir.</p>';info.style.display='none';renderSemana(f);return;}
   if(m.vazio){cont.innerHTML='<p class="ind-msg">Nenhum dado encontrado para os filtros selecionados.</p>';info.style.display='none';renderSemana(f);return;}
-  var tm=textoModo(m.modo);info.textContent=tm;info.style.display=tm?'block':'none';
+  var tm=(m.modo==='semestre'&&IND_SEM_SEL!=='todos')?'📅 Somente o semestre '+IND_SEM_SEL+' (conforme a planilha em que cada registro foi lançado).':textoModo(m.modo);info.textContent=tm;info.style.display=tm?'block':'none';
   cont.innerHTML=htmlTabelaIndicadores(m);
   renderSemana(f);
 }
 
 /* ── Janela "Semana": aparece quando De/Até abrangem mais de uma data; soma os dias de cada atividade por colaborador ── */
 // Retorna o modelo semanal, ou null quando a janela não se aplica
-// Modelo da janela Semana (soma dos dias entre De e Até); null quando não se aplica.
 function modeloSemana(f){
   if(f.sem||!(f.de||f.ate))return null;                          // só quando o filtro De/Até está em uso (não vale para Semestre)
   if(modoAgrupamento(f.sem,f.meses,f.totalMeses,f.toque)!=='dia')return null;   // com meses selecionados o total já é mensal
   var m=modeloIndicadores(f,'semana');
   return (m.vazio||m.nDatas<2)?null:m;
 }
-// Mostra/oculta a janela Semana e seus botões de download.
 function renderSemana(f){
   var box=document.getElementById('indSemanaBox');if(!box)return;
   var m=modeloSemana(f||filtrosInd());
