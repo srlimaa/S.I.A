@@ -164,20 +164,54 @@ function preencherFiltrosReuniao(data){
   });
   syncMsLabel('msMesR');syncMsLabel('msAtivR');
 }
-function filtrarReu(){REU_SEM=false;atualizarBotaoSem('btnSemReu',false);renderReuniao();}
+function filtrarReu(){REU_SEM=false;REU_SEM_SEL='todos';reuSemRotulo();atualizarBotaoSem('btnSemReu',false);renderReuniao();}
+var REU_SEM_SEL='todos',REU_SEM_T=0;     // 'todos' ou um período específico (ex.: '2027.1')
+function reuSemAplicar(v){
+  if(v===null){REU_SEM=false;REU_SEM_SEL='todos';}
+  else{REU_SEM=true;REU_SEM_SEL=v;document.getElementById('reuDe').value='';document.getElementById('reuAte').value='';setMsAll('msMesR',true);}
+  reuSemRotulo();atualizarBotaoSem('btnSemReu',REU_SEM);renderReuniao();
+}
+function reuSemRotulo(){
+  var b=document.getElementById('btnSemReu');if(!b)return;
+  if(!b.dataset.orig)b.dataset.orig=b.textContent;
+  b.textContent=REU_SEM?'📅 Semestre: '+(REU_SEM_SEL==='todos'?'todos':REU_SEM_SEL):b.dataset.orig;
+}
+function reuSemFechar(){var m=document.getElementById('reuSemMenu');if(m)m.remove();}
+document.addEventListener('click',function(e){if(!(e.target.closest&&e.target.closest('#btnSemReu,#reuSemMenu')))reuSemFechar();});
+window.addEventListener('scroll',function(e){if(e.target===document&&Date.now()-REU_SEM_T>500)reuSemFechar();},true);
+// O botão Semestre abre a escolha: todos os semestres ou um semestre específico
 function reuSemestre(){
-  REU_SEM=!REU_SEM;
-  if(REU_SEM){document.getElementById('reuDe').value='';document.getElementById('reuAte').value='';setMsAll('msMesR',true);}
-  atualizarBotaoSem('btnSemReu',REU_SEM);renderReuniao();
+  var b=document.getElementById('btnSemReu');if(!b)return;
+  if(document.getElementById('reuSemMenu')){reuSemFechar();return;}
+  REU_SEM_T=Date.now();
+  var m=document.createElement('div');m.id='reuSemMenu';m.className='dl-menu open dl-flut';
+  m.innerHTML='<button type="button" disabled>⏳ Carregando semestres...</button>';
+  m.onclick=function(ev){ev.stopPropagation();var bt=ev.target.closest('button[data-v]');if(!bt)return;var v=bt.getAttribute('data-v');reuSemFechar();reuSemAplicar(v==='__off'?null:v);};
+  document.body.appendChild(m);
+  m.style.position='fixed';m.style.zIndex='10000';m.style.right='auto';m.style.bottom='auto';
+  function pos(){var r=b.getBoundingClientRect(),w=m.offsetWidth,h=m.offsetHeight;
+    m.style.left=Math.max(8,Math.min(r.left,window.innerWidth-w-8))+'px';
+    m.style.top=(r.bottom+4+h>window.innerHeight&&r.top-h-4>0?r.top-h-4:r.bottom+4)+'px';}
+  pos();
+  function preencherMenu(lista){
+    if(!document.getElementById('reuSemMenu'))return;
+    var gs=(lista||[]).slice().map(String).sort().reverse();
+    m.innerHTML='<button type="button" data-v="todos">'+(REU_SEM&&REU_SEM_SEL==='todos'?'✔ ':'')+'📚 Todos os semestres</button>'+
+      gs.map(function(r){return '<button type="button" data-v="'+r+'">'+(REU_SEM&&REU_SEM_SEL===r?'✔ ':'')+'📅 Semestre '+r+'</button>';}).join('')+
+      (REU_SEM?'<button type="button" data-v="__off">✕ Remover filtro de semestre</button>':'');
+    pos();
+  }
+  if(PERIODOS_LISTA&&PERIODOS_LISTA.length)preencherMenu(PERIODOS_LISTA);      // as opções aparecem na hora; os dados só são lidos depois da escolha
+  else precarregarPeriodos(function(l){preencherMenu((l&&l.length)?l:[PERIODO]);});
 }
 function limparFiltrosReu(){
-  REU_SEM=false;atualizarBotaoSem('btnSemReu',false);
+  REU_SEM=false;REU_SEM_SEL='todos';reuSemRotulo();atualizarBotaoSem('btnSemReu',false);
   document.getElementById('reuDe').value='';document.getElementById('reuAte').value='';
   setMsAll('msMesR',true);setMsAll('msAtivR',true);
   renderReuniao();
 }
 var REU_ULT=null;
-var REU_TIT={kpis:'Cartões',barras:'Total por atividade',rosca:'Participação por atividade',dias:'Total por dia/mês',tabela:'Indicador por atividade'};
+var REU_TIT={kpis:'Cartões',barras:'Total por atividade',rosca:'Participação por atividade',dias:'Total por dia/mês/semestre',tabela:'Indicador por atividade'};
 function reuAcoes(chave,excel){
   var ac=[{rot:'🖼️ Imagem (.jpg)',f:function(){reuBaixarJpg(chave);}}];
   if(excel)ac.push({rot:'📊 Excel (.xlsx)',f:function(){reuBaixarExcel();}});
@@ -189,11 +223,11 @@ function reuH3(titulo,chave,excel){
 // chave opcional: sem argumento baixa cartões + gráficos + tabela
 function reuBaixarJpg(chave){
   if(!REU_ULT){expMsg('reuDlFb','Aguarde o carregamento dos indicadores.',false);return;}
-  var cont=document.getElementById('reuniaoContainer'),sub='Período letivo '+PERIODO+' · '+REU_ULT.filtro;
+  var cont=document.getElementById('reuniaoContainer'),sub=(REU_SEM?'':'Período letivo '+PERIODO+' · ')+REU_ULT.filtro;
   var chaves=chave?[chave]:['kpis','barras','rosca','dias','tabela'];
   if(chaves.indexOf('dias')>=0&&REU_ULT.dias.length<2)chaves=chaves.filter(function(k){return k!=='dias';});
   var itens=chaves.map(function(k){
-    var t=k==='dias'?'Total por '+(REU_ULT.modo==='mes'?'mês':'dia'):REU_TIT[k];
+    var t=k==='dias'?'Total por '+(REU_ULT.modo==='mes'?'mês':REU_ULT.modo==='semestre'?'semestre':'dia'):REU_TIT[k];
     return {arq:k,el:cont.querySelector('[data-exp="'+k+'"]'),titulo:'Reunião — '+t,sub:sub};
   });
   baixarJpgs(itens,'Reuniao_'+PERIODO,'reuDlFb');
@@ -210,68 +244,89 @@ function reuBaixarExcel(){
 }
 function reuBaixarExcelCartoes(){
   if(!REU_ULT){expMsg('reuDlFb','Aguarde o carregamento dos indicadores.',false);return;}
-  var R=REU_ULT,linhas=[['Total geral (sem Conversa Fechada e Call Center)',R.totalCard,'']].concat(R.ativs.map(function(a){return [a,R.porAtiv[a],pctTxt(R.porAtiv[a],R.total)];}));
-  baixarXlsxTabelas('Reuniao_Cartoes_'+PERIODO+'.xlsx',[
-    {nome:'Cartões',cab:['Cartão','Total','% do total'],larg:[46,12,14],linhas:linhas},
-    {nome:'Filtros',cab:['Item','Valor'],larg:[22,70],linhas:[['Período letivo',PERIODO],['Datas',R.filtro],['Dias com registros',R.diasReg]]}],'reuDlFb');
+  var R=REU_ULT,B=R.blocos,abas;
+  if(B.length>1){        // filtro Semestre: uma coluna para cada semestre
+    var lin=[['Total geral (sem Conversa Fechada e Call Center)'].concat(B.map(function(b){return b.totalCard;}))].concat(R.ativs.map(function(a){return [a].concat(B.map(function(b){return b.pa[a]||'';}));}));
+    abas=[{nome:'Cartões',cab:['Cartão'].concat(B.map(function(b){return 'Semestre '+b.rot;})),larg:[46].concat(B.map(function(){return 16;})),linhas:lin}];
+  }else{
+    var linhas=[['Total geral (sem Conversa Fechada e Call Center)',R.totalCard,'']].concat(R.ativs.map(function(a){return [a,R.porAtiv[a],pctTxt(R.porAtiv[a],R.total)];}));
+    abas=[{nome:'Cartões',cab:['Cartão','Total','% do total'],larg:[46,12,14],linhas:linhas}];
+  }
+  abas.push({nome:'Filtros',cab:['Item','Valor'],larg:[22,70],linhas:[['Período letivo',PERIODO],['Datas',R.filtro],['Dias com registros',R.diasReg]]});
+  baixarXlsxTabelas('Reuniao_Cartoes_'+PERIODO+'.xlsx',abas,'reuDlFb');
 }
 var _reuW=0;
+function reuFiltroTxt(){
+  if(REU_SEM)return REU_SEM_SEL==='todos'?'Todos os semestres (por período letivo)':'Semestre '+REU_SEM_SEL;
+  return txtFiltroDatas(false,document.getElementById('reuDe').value,document.getElementById('reuAte').value);
+}
+function reuTitSem(t){return t?'<h4 style="margin:16px 0 8px;font-size:15px;font-weight:800">📅 Semestre '+t+'</h4>':'';}
 function renderReuniao(manter){
-  var cont=document.getElementById('reuniaoContainer'),data=INDICADORES_CACHE;
+  var cont=document.getElementById('reuniaoContainer'),data=REU_SEM?dadosInd(true):INDICADORES_CACHE;INDICADORES_SEM_DADOS=REU_SEM?data:null;
   var pos=manter===true?Array.prototype.map.call(cont.querySelectorAll('.ch-scroll'),function(e){return e.scrollLeft;}):null;
+  if(REU_SEM&&!data){cont.innerHTML='<p class="ind-msg">Carregando todos os semestres...</p>';carregarTodosSemestres(function(){if(REU_SEM)renderReuniao();});return;}
   if(!data||!data.indicadores){cont.innerHTML='<p class="ind-msg">Sem dados para exibir.</p>';return;}
   var ind=data.indicadores,ativsSel=getMsValues('msAtivR');
   var modo=modoAgrupamento(REU_SEM,getMsValues('msMesR'),totalMesesOpcoes('msMesR'),!!MES_TOQUE.msMesR);
-  var datas=REU_SEM?datasSemestre(ind,PERIODO):datasFiltradas(ind,document.getElementById('reuDe').value,document.getElementById('reuAte').value,getMsValues('msMesR'));
+  var datas=REU_SEM?datasTodas(ind):datasFiltradas(ind,document.getElementById('reuDe').value,document.getElementById('reuAte').value,getMsValues('msMesR'));
   var grupos=gruposDeDatas(datas,modo);
+  if(modo==='semestre'&&REU_SEM_SEL!=='todos')grupos=grupos.filter(function(g){return g.rot===REU_SEM_SEL;});   // só o semestre escolhido
   var porAtiv={},dias=[],total=0,diasReg=0;
   var info=document.getElementById('reuModoInfo');
   grupos.forEach(function(g){
-    var dia={d:g.rot,curto:g.curto,seg:{},t:0};
+    var dia={d:g.rot,curto:g.curto,seg:{},t:0,rot:g.rot,dr:0};
     g.datas.forEach(function(d){
       var dt=0;
       ORDEM_ATIV.forEach(function(a){
         if(ativsSel.length>0&&ativsSel.indexOf(a)===-1)return;
-        if(!ind[d][a])return;
-        var s=0;Object.keys(ind[d][a]).forEach(function(c){s+=parseInt(ind[d][a][c])||0;});
+        var I=(g.ind||ind)[d];if(!I[a])return;
+        var s=0;Object.keys(I[a]).forEach(function(c){s+=parseInt(I[a][c])||0;});
         if(s>0){dia.seg[a]=(dia.seg[a]||0)+s;dia.t+=s;dt+=s;porAtiv[a]=(porAtiv[a]||0)+s;}
       });
-      if(dt>0)diasReg++;
+      if(dt>0){diasReg++;dia.dr++;}
     });
     if(dia.t>0){dias.push(dia);total+=dia.t;}
   });
   if(!dias.length){cont.innerHTML='<p class="ind-msg">Nenhum dado encontrado para os filtros selecionados.</p>';info.style.display='none';return;}
-  var tm=textoModo(modo);info.textContent=tm;info.style.display=tm?'block':'none';
+  var tm=(modo==='semestre'&&REU_SEM_SEL!=='todos')?'📅 Somente o semestre '+REU_SEM_SEL+' (conforme a planilha em que cada registro foi lançado).':textoModo(modo);info.textContent=tm;info.style.display=tm?'block':'none';
   var rotCol=rotuloModo(modo).col;
   var ativs=ORDEM_ATIV.filter(function(a){return porAtiv[a]>0;});
-  var itens=ativs.map(function(a){return {l:a,v:porAtiv[a],c:ATIV_COR[a]};});
-
+  var mkItens=function(pa){return ORDEM_ATIV.filter(function(a){return pa[a]>0;}).map(function(a){return {l:a,v:pa[a],c:ATIV_COR[a]};});};
+  var cardDe=function(pa){var t=0;Object.keys(pa).forEach(function(a){if(a!=='Conversa Fechada'&&a!=='Call Center')t+=pa[a];});return t;};   // Total geral: exceto Conversa Fechada e Call Center
+  // blocos: com o filtro Semestre, um por semestre (o mais recente primeiro); senão um só com tudo
+  var blocos=modo==='semestre'?dias.map(function(d){return {rot:d.rot,pa:d.seg,total:d.t,dr:d.dr,itens:mkItens(d.seg),totalCard:cardDe(d.seg)};}):
+    [{rot:'',pa:porAtiv,total:total,dr:diasReg,itens:mkItens(porAtiv),totalCard:cardDe(porAtiv)}];
+  var totalCard=cardDe(porAtiv);
   REU_ULT={rotCol:rotCol,ativs:ativs,dias:dias,porAtiv:porAtiv,total:total,mostraTotal:!(modo!=='dia'&&dias.length===1),
-    filtro:txtFiltroDatas(REU_SEM,document.getElementById('reuDe').value,document.getElementById('reuAte').value)+(tm?' · '+tm:''),
-    modo:modo};
-  // Cartão "Total geral": soma de todas as atividades, exceto Conversa Fechada e Call Center
-  var totalCard=0;Object.keys(porAtiv).forEach(function(a){if(a!=='Conversa Fechada'&&a!=='Call Center')totalCard+=porAtiv[a];});REU_ULT.totalCard=totalCard;REU_ULT.diasReg=diasReg;
+    filtro:reuFiltroTxt()+(tm&&!REU_SEM?' · '+tm:''),modo:modo,totalCard:totalCard,diasReg:diasReg,blocos:blocos};
   var html='<div class="exp-bar no-img"><span>Baixar tudo</span>'+dlBtn('reu_tudo',[{rot:'🖼️ Tudo em imagem (.jpg)',f:function(){reuBaixarJpg();}},{rot:'🎴 Imagem só dos cartões (.jpg)',f:function(){reuBaixarJpg('kpis');}},{rot:'📊 Excel só dos cartões (.xlsx)',f:function(){reuBaixarExcelCartoes();}}])+'<span class="exp-fb" id="reuDlFb"></span></div>'+
-    '<div class="reu-kpis" data-exp="kpis"><div class="reu-kpi main"><span>Total geral</span><strong>'+nf(totalCard)+'</strong><small>'+
-    diasReg+(diasReg===1?' dia':' dias')+' com registros · sem Conversa Fechada e Call Center</small></div>';
-  itens.forEach(function(it){
-    html+='<div class="reu-kpi" style="border-left-color:'+it.c+'"><span>'+escHtml(it.l)+'</span><strong>'+nf(it.v)+'</strong><small>'+pctTxt(it.v,total)+' do total</small></div>';
+    '<div data-exp="kpis">';
+  blocos.forEach(function(b){
+    html+=reuTitSem(b.rot)+'<div class="reu-kpis"><div class="reu-kpi main"><span>Total geral</span><strong>'+nf(b.totalCard)+'</strong><small>'+
+      b.dr+(b.dr===1?' dia':' dias')+' com registros · sem Conversa Fechada e Call Center</small></div>';
+    b.itens.forEach(function(it){
+      html+='<div class="reu-kpi" style="border-left-color:'+it.c+'"><span>'+escHtml(it.l)+'</span><strong>'+nf(it.v)+'</strong><small>'+pctTxt(it.v,b.total)+' do total</small></div>';
+    });
+    html+='</div>';
   });
   html+='</div>';
 
   var cw=cont.clientWidth||900,largo=window.innerWidth>900;
   var wBarras=(largo?(cw-18)*1.4/2.4:cw)-40-CH_ML-6,wDias=cw-40-CH_ML-6;
-  html+='<div class="reu-grid"><div class="reu-panel" data-exp="barras">'+reuH3('📊 Total por atividade','barras')+''+graficoBarras(itens,total,wBarras)+
+  html+='<div class="reu-grid"><div class="reu-panel" data-exp="barras">'+reuH3('📊 Total por atividade','barras')+
+    blocos.map(function(b){return reuTitSem(b.rot)+graficoBarras(b.itens,b.total,wBarras);}).join('')+
     '<div class="ch-dica">Passe o mouse sobre uma coluna para ver os detalhes. Use a barra abaixo do gráfico para rolar, se houver muitas atividades.</div></div>'+
-    '<div class="reu-panel" data-exp="rosca">'+reuH3('🥧 Participação por atividade','rosca')+'<div class="rosca-wrap" id="roscaWrap">'+svgRosca(itens,total)+'<div class="leg">'+
-    itens.map(function(it,i){return '<div data-i="'+i+'"><i style="background:'+it.c+'"></i>'+escHtml(it.l)+'<b>'+nf(it.v)+'</b><em>'+pctTxt(it.v,total)+'</em></div>';}).join('')+
-    '</div></div></div></div>';
+    '<div class="reu-panel" data-exp="rosca">'+reuH3('🥧 Participação por atividade','rosca')+
+    blocos.map(function(b,bi){return reuTitSem(b.rot)+'<div class="rosca-wrap" id="roscaWrap'+bi+'">'+svgRosca(b.itens,b.total)+'<div class="leg">'+
+      b.itens.map(function(it,i){return '<div data-i="'+i+'"><i style="background:'+it.c+'"></i>'+escHtml(it.l)+'<b>'+nf(it.v)+'</b><em>'+pctTxt(it.v,b.total)+'</em></div>';}).join('')+
+      '</div></div>';}).join('')+'</div></div>';
 
   var asc=dias.slice().reverse();     // gráfico em ordem cronológica
+  var umaVez=modo==='semestre'?'semestre':modo==='mes'?'mês':'dia',artigo=modo==='semestre'?'um semestre':modo==='mes'?'um mês':'um dia';
   if(asc.length>1){
-    html+='<div class="reu-panel" data-exp="dias">'+reuH3('📅 Total por '+(modo==='mes'?'mês':'dia'),'dias')+graficoDias(asc,wDias)+'<div class="leg-linha">'+
+    html+='<div class="reu-panel" data-exp="dias">'+reuH3('📅 Total por '+umaVez,'dias')+graficoDias(asc,wDias)+'<div class="leg-linha">'+
       ativs.map(function(a){return '<span><i style="background:'+ATIV_COR[a]+'"></i>'+escHtml(a)+'</span>';}).join('')+'</div>'+
-      '<div class="ch-dica">Passe o mouse sobre '+(modo==='mes'?'um mês':'um dia')+' para ver o total e o detalhe por atividade. Arraste a barra abaixo do gráfico para ver os outros.</div></div>';
+      '<div class="ch-dica">Passe o mouse sobre '+artigo+' para ver o total e o detalhe por atividade. Arraste a barra abaixo do gráfico para ver os outros.</div></div>';
   }
 
   html+='<div class="reu-panel" data-exp="tabela">'+reuH3('🧾 Indicador por atividade','tabela',true)+'<div class="ind-wrap"><table class="ind-table reu-table"><thead><tr><th>'+rotCol+'</th>';
@@ -289,7 +344,7 @@ function renderReuniao(manter){
   }
   html+='</tbody></table></div></div>';
   cont.innerHTML=html;
-  var rw=document.getElementById('roscaWrap');if(rw)ligarRosca(rw);
+  blocos.forEach(function(b,bi){var rw=document.getElementById('roscaWrap'+bi);if(rw)ligarRosca(rw);});
   _reuW=cont.clientWidth;
   var ds=document.getElementById('chDiasScroll');
   if(pos){Array.prototype.forEach.call(cont.querySelectorAll('.ch-scroll'),function(e,i){if(pos[i]!=null)e.scrollLeft=pos[i];});}   // redimensionou a janela: mantém onde estava
