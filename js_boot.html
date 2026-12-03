@@ -41,18 +41,24 @@ if(typeof google.script.run.getNomeLogin==='function'){
   var tk=lerSessao();if(!tk)return;
   var ov=document.getElementById('sessaoCarregando'),login=document.getElementById('loginScreen');
   login.style.display='none';ov.style.display='flex';
-  function voltarLogin(){limparSessao();ov.style.display='none';login.style.display='flex';}
-  google.script.run
-    .withSuccessHandler(function(r){
-      ov.style.display='none';
-      if(!r||!r.success){voltarLogin();return;}
-      aplicarLogin(r);guardarSessao(r.sessao);
-      var e=lerEstado();
-      if(e&&e.p&&((e.s==='registro'&&USUARIO)||(e.s==='cc'&&CC_SESSAO))){SISTEMA=e.s;entrarPeriodo(e.p);}   // volta para onde estava
-      else mostrarSistemas();
-    })
-    .withFailureHandler(voltarLogin)
-    .retomarSessao(tk);
+  function voltarLogin(apagar){if(apagar)limparSessao();ov.style.display='none';login.style.display='flex';}
+  // Falha do servidor (tempo esgotado etc.) NÃO apaga a sessão: tenta de novo até 4 vezes; se ainda assim não der,
+  // mostra o login mas mantém o código guardado (outro recarregamento tenta retomar de novo).
+  function tentar(n){
+    google.script.run
+      .withSuccessHandler(function(r){
+        if(r&&!r.success&&r.temp){if(n<4){setTimeout(function(){tentar(n+1);},1200*n);return;}voltarLogin(false);return;}
+        ov.style.display='none';
+        if(!r||!r.success){voltarLogin(true);return;}      // o servidor respondeu: a sessão acabou de verdade
+        aplicarLogin(r);guardarSessao(r.sessao);
+        var e=lerEstado();
+        if(e&&e.p&&((e.s==='registro'&&USUARIO)||(e.s==='cc'&&CC_SESSAO))){SISTEMA=e.s;entrarPeriodo(e.p);}   // volta para onde estava
+        else mostrarSistemas();
+      })
+      .withFailureHandler(function(){if(n<4){setTimeout(function(){tentar(n+1);},1200*n);}else voltarLogin(false);})
+      .retomarSessao(tk);
+  }
+  tentar(1);
 })();
 
 // Preenche o número da versão no rodapé das Configurações
