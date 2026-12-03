@@ -156,7 +156,7 @@ const CC_API = {
     }
   },
 
-  setSem: { f: (u, a) => { ccUpd_('USUARIOS', u._row, { Semestre: a.sem }); return true; } },
+  setSem: { f: (u, a) => { ccUpd_('USUARIOS', u._row, { Semestre: a.sem }); try { CacheService.getScriptCache().put('cc_ps_' + u.Email, String(a.sem), 21600); } catch (e) { } return true; } },
   setTema: { f: (u, a) => { ccUpd_('USUARIOS', u._row, { Tema: a.tema }); return true; } },
   opcAdd: { admin: 1, f: (u, a) => { if (!a.valor) throw new Error('Informe o texto.'); ccAdd_('OPCOES', { Tipo: a.tipo, Valor: a.valor }); return ccOpc_(); } },
   // Salva a nova ordem das opções de um grupo (Objetivo, Meio ou Resultado). Só reorganiza as linhas desse grupo,
@@ -212,14 +212,21 @@ const CC_API = {
 };
 
 function ccApi(token, fn, a) {
-  const cache = CacheService.getScriptCache(), email = cache.get('s_' + token);
-  if (!email) return { err: 'SESSAO' };
-  const h = CC_API[fn];
-  if (!h) return { err: 'Função inválida.' };
-  // chamadas "light" (sincronização) só conferem a sessão: não releem as planilhas de usuários
-  const u = h.light ? { Email: email, Perfil: '' } : ccUser_(email);   // usuário do Atendimentos com acesso liberado ao Call Center
-  if (!u) return { err: 'SESSAO' };
-  if (h.admin && u.Perfil !== 'Admin') return { err: 'Sem permissão.' };
-  if (h.light) cache.put('s_' + token, email, 21600);                 // sessão renovada enquanto a tela estiver aberta
-  try { return { ok: h.f(u, a || {}) }; } catch (e) { return { err: String(e.message || e) }; }
+  try {
+    const cache = CacheService.getScriptCache();
+    const email = ccRetry_(() => cache.get('s_' + token));
+    if (!email) return { err: 'SESSAO' };                                 // só aqui a sessão realmente acabou
+    const h = CC_API[fn];
+    if (!h) return { err: 'Função inválida.' };
+    // chamadas "light" (sincronização) só conferem a sessão: não releem as planilhas de usuários
+    const u = h.light ? { Email: email, Perfil: '' } : ccRetry_(() => ccUser_(email));   // usuário do Atendimentos com acesso liberado ao Call Center
+    if (!u) return { err: 'SESSAO' };
+    if (h.admin && u.Perfil !== 'Admin') return { err: 'Sem permissão.' };
+    if (h.light) { try { cache.put('s_' + token, email, 21600); } catch (e) { } }   // sessão renovada enquanto a tela estiver aberta
+    return { ok: h.f(u, a || {}) };
+  } catch (e) {
+    // Falha passageira do Google (tempo esgotado, leitura do armazenamento...): NÃO é sessão expirada. A tela tenta de novo.
+    if (ccTransit_(e)) return { err: 'TEMP' };
+    return { err: String(e.message || e) };
+  }
 }
