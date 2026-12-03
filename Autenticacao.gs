@@ -81,15 +81,19 @@ function retomarSessao(tk) {
   try {
     tk = String(tk || '').trim();
     if (!tk) return { success: false };
-    var cache = CacheService.getScriptCache(), email = cache.get('ss_' + tk);
-    if (!email) return { success: false };
-    var reg = regPorEmail_(email);
+    var cache = CacheService.getScriptCache();
+    var email = ccRetry_(function() { return cache.get('ss_' + tk); });
+    if (!email) return { success: false };                    // sessão realmente acabou (passou das 6 h)
+    var reg = ccRetry_(function() { return regPorEmail_(email); });
     if (!reg) return { success: false };
-    cache.put('ss_' + tk, email, 21600);                      // renova
+    try { cache.put('ss_' + tk, email, 21600); } catch(e0) {}   // renova
     var cc = null, ccErro = '';
-    try { cc = ccLoginInterno_(reg.email); } catch(e) { ccErro = e.message; }
+    try { cc = ccRetry_(function() { return ccLoginInterno_(reg.email); }); } catch(e) { ccErro = e.message; }
     return { success: true, registro: reg, cc: cc, ccErro: ccErro, sessao: tk };
-  } catch(e) { return { success: false }; }
+  } catch(e) {
+    // falha passageira do Google (DEADLINE_EXCEEDED etc.): avisa a tela para tentar de novo SEM apagar a sessão
+    return { success: false, temp: ccTransit_(e) };
+  }
 }
 
 function encerrarSessao(tk) {
