@@ -8,9 +8,18 @@ var MESES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m,tp){var t=$('toast');t.className='toast'+(tp==='err'?' err':'');t.textContent=(tp==='err'?'⚠️ ':'✅ ')+m;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(function(){t.style.display='none'},tp==='err'?5000:4000)}
-function call(fn,a){return new Promise(function(res,rej){google.script.run.withSuccessHandler(function(r){
-  if(r.err==='SESSAO'){sair(true);return rej('sessao')}if(r.err){toast(r.err,'err');return rej(r.err)}res(r.ok)})
-  .withFailureHandler(function(e){toast(e.message,'err');rej(e)}).api(T,fn,a||{})})}
+// Leituras (sem risco de duplicar) são repetidas sozinhas quando o Google devolve falha passageira (DEADLINE_EXCEEDED etc.)
+var LEITURAS={getData:1,sync:1,listaStatus:1,statusAtu:1,boot:1};
+function call(fn,a,_n){_n=_n||0;return new Promise(function(res,rej){
+  function falha(msg,e){
+    if(LEITURAS[fn]&&_n<(fn==='getData'?1:3)){setTimeout(function(){call(fn,a,_n+1).then(res,rej)},1500*(_n+1));return}   // tenta de novo (1,5 s, 3 s, 4,5 s)
+    toast(msg,'err');rej(e||msg)}
+  google.script.run.withSuccessHandler(function(r){
+  if(!r)return falha('Sem resposta do servidor. Tente novamente.');
+  if(r.err==='SESSAO'){sair(true);return rej('sessao')}
+  if(r.err==='TEMP')return falha(LEITURAS[fn]?'O servidor demorou para responder. Tente novamente em instantes.':'O servidor demorou para responder. Confira se a ação foi gravada antes de repetir.');
+  if(r.err){toast(r.err,'err');return rej(r.err)}res(r.ok)})
+  .withFailureHandler(function(e){falha((e&&e.message)||'Falha ao contatar o servidor.',e)}).api(T,fn,a||{})})}
 function avatar(f,n){f=f||'';if(f.indexOf('emoji:')===0)return esc(f.slice(6));if(f)return '<img src="'+esc(f)+'">';return esc((n||'?').charAt(0).toUpperCase())}
 function tema(t){if(t==='Tema Escuro')document.documentElement.setAttribute('data-theme','dark');else document.documentElement.removeAttribute('data-theme')}
 function cnt(a,f){var o={};a.forEach(function(x){var k=f(x);o[k]=(o[k]||0)+1});return o}
@@ -69,7 +78,7 @@ function aplicar(d){D=d;indexar();renderCC();abaAtiva(TAB);iniciarSync();marcaSy
 function statusSegundoPlano(){var sem=D.sem;google.script.run.withSuccessHandler(function(r){
   var m=r&&r.ok;if(!m||typeof m!=='object'||!D||D.sem!==sem)return;D.mud=m;(D.adit||[]).forEach(function(a){a.mud=m[a.cpf]||''});
   if(TAB==='col'&&$('adT'))adRender();else if(TAB==='reu'&&$('rcallC'))reuTudo()}).withFailureHandler(function(){}).api(T,'statusAtu',{sem:sem})}
-function carregar(fresh){call('getData',{sem:ME.semestre,fresh:!!fresh}).then(aplicar).catch(function(e){D=null;$('v-cc').innerHTML='<div class="section-box"><b>Não foi possível carregar os dados deste semestre.</b><p class="muted" style="margin-top:6px">'+esc(e&&e.message?e.message:e)+'</p></div>';abaAtiva('cc')})}
+function carregar(fresh){call('getData',{sem:ME.semestre,fresh:!!fresh}).then(aplicar).catch(function(e){if(e==='sessao')return;if(D){toast('Não foi possível atualizar a base agora. Os dados anteriores continuam na tela; tente novamente em instantes.','err');return}D=null;$('v-cc').innerHTML='<div class="section-box"><b>Não foi possível carregar os dados deste semestre.</b><p class="muted" style="margin-top:6px">'+esc(e&&e.message?e.message:e)+'</p></div>';abaAtiva('cc')})}
 // "Contato" = Sim só se o último registro for da data da solicitação do aditamento (coluna BD da Base Geral) em diante
 function contatou(a){var u=D.last[a.cpf];return !!u&&(!a.solic||u.data>=a.solic)}
 function indexar(){D.rmap={};D.last={};D.regs.forEach(function(r){(D.rmap[r.cpf]=D.rmap[r.cpf]||[]).push(r);var l=D.last[r.cpf];if(!l||r.data>=l.data)D.last[r.cpf]=r});D.umap={};D.ufoto={};D.usuarios.concat(D.extras||[]).forEach(function(u){D.umap[u.email]=u.nome;D.ufoto[u.email]=u.foto})}
