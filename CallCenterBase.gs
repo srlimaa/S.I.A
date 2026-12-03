@@ -14,6 +14,22 @@
 // Planilha ANTIGA do Call Center: usada só pela migração (CallCenterMigracao.gs)
 var CC_PLANILHA_PADRAO = '1L5wclKLy7MZvVhDgR3KUDPla2Q7GI50FifWv0VXN480';
 
+/* ---------- falhas passageiras do Google (DEADLINE_EXCEEDED, "erro na leitura do armazenamento"...) ----------
+   O CacheService e as planilhas às vezes demoram e devolvem erro mesmo estando tudo certo. ccRetry_ tenta de novo
+   (até 3 vezes) só nesse tipo de erro; ccTransit_ diz se um erro é desse tipo (passageiro) ou de verdade. */
+function ccTransit_(e) {
+  return /DEADLINE|deadline|exceeded|timed? ?out|tempo|armazenamento|storage|unavailable|indispon|Service (invoked|error)|servidor|server error|internal error|erro interno/i.test(String(e && e.message || e));
+}
+
+function ccRetry_(f) {
+  var ult;
+  for (var i = 0; i < 3; i++) {
+    try { return f(); }
+    catch (e) { ult = e; if (!ccTransit_(e)) throw e; if (i < 2) Utilities.sleep(400 * (i + 1)); }
+  }
+  throw ult;
+}
+
 /* ---------- velocidade: memória da execução + cache compartilhado ----------
    Cada chamada do navegador é uma execução nova do script. Dentro dela, planilhas e abas já lidas ficam em memória
    (_CC_MEM) em vez de serem abertas/lidas de novo. Entre execuções, o CacheService guarda a base de alunos (compactada). */
@@ -95,6 +111,7 @@ const CC_ST = ['SOLICITADO / NÃO ADITOU', 'SOLICITADO / ENVIADO AO BANCO'];
 const CC_ABA = 'Aditamento';      // aba da planilha "Call Center - Aditamentos"
 
 const CC_COL_BANCO = 45;             // coluna AT (índice 0)
+const CC_BASE_COLS = 56;             // a Base Geral é lida só até a coluna BD (a última usada é a BD, índice 55)
 
 // Cria, na planilha mestre, as abas do Call Center que ainda não existirem. vazio=true: sem as opções/configurações padrão (migração).
 function ccEnsure_(vazio) {
@@ -156,6 +173,7 @@ function ccSemSalvar_(sem, base, cc) {
   const g = ccPerSheet_().getRange(r._row, 5, 1, 2);
   g.setNumberFormat('@'); g.setValues([[ccId_(base), ccId_(cc)]]);
   ccMemLimpa_('sems');
+  try { CacheService.getScriptCache().remove('cc_semnomes'); } catch (e) { }
 }
 
 /* ---------- utilidades de planilha ---------- */
@@ -390,7 +408,9 @@ function ccComp_(idc) {
   const sc = SpreadsheetApp.openById(ccId_(idc));
   const sh = sc.getSheetByName(CC_ABA) || sc.getSheets().find(x => /aditamento/i.test(x.getName())) || sc.getSheets()[1];
   if (!sh) return {};
-  const v = sh.getDataRange().getDisplayValues();
+  const lrC = sh.getLastRow(), ncC = Math.min(sh.getLastColumn(), CC_COL_BANCO + 1);   // só até a coluna do banco (AT)
+  if (lrC < 1 || ncC < 1) return {};
+  const v = sh.getRange(1, 1, lrC, ncC).getDisplayValues();
   let ci = 2;
   for (let i = 0; i < Math.min(3, v.length); i++) { const j = v[i].findIndex(c => /^cpf/i.test(String(c).trim())); if (j >= 0) { ci = j; break; } }
   const o = {};
@@ -418,7 +438,7 @@ function ccLoginInterno_(email) {
   if (String(p.Nome || '') !== u.Nome || String(p.Perfil || '') !== u.Perfil || String(p.Email || '') !== u.Email)
     ccUpd_('USUARIOS', u._row, { Email: u.Email, Nome: u.Nome, Perfil: u.Perfil });   // só para ficar legível na planilha
   var t = Utilities.getUuid();
-  CacheService.getScriptCache().put('s_' + t, u.Email, 21600);
+  ccRetry_(function() { CacheService.getScriptCache().put('s_' + t, u.Email, 21600); });
   var c = ccCfg_();
   var logo = String(c.logo || '');
   return {
@@ -430,21 +450,41 @@ function ccLoginInterno_(email) {
   };
 }
 
-// Define o semestre do usuário no Call Center (período escolhido no sistema integrado)
+// Lista de semestres com cache de 5 min (evita reabrir a planilha mestre a cada chamada)
+function ccSemNomesRapido_(fresco) {
+  var c = CacheService.getScriptCache();
+  if (!fresco) { try { var v = c.get('cc_semnomes'); if (v) return JSON.parse(v); } catch (e) { } }
+  var n = ccSemNomes_();
+  try { c.put('cc_semnomes', JSON.stringify(n), 300); } catch (e) { }
+  return n;
+}
+
+// Define o semestre do usuário no Call Center (período escolhido no sistema integrado).
+// Chamada LEVE: confere a sessão no cache, valida o período na lista em cache e só toca nas planilhas quando o período mudou.
+// Gravar a preferência é secundário: se o Google falhar nessa gravação, a entrada continua (a tela já informa o semestre ao carregar).
 function ccAbrirPeriodo(token, periodo) {
   try {
-    var email = CacheService.getScriptCache().get('s_' + token);
+    var cache = CacheService.getScriptCache();
+    var email = ccRetry_(function() { return cache.get('s_' + token); });
     var sessao = { success: false, sessao: true, message: 'Sua sessão no Call Center expirou. Entre novamente.' };
     if (!email) return sessao;
-    var u = ccUser_(email);
-    if (!u) return sessao;
     var p = String(periodo == null ? '' : periodo).trim();
-    var sems = ccSemNomes_();
+    var sems = ccSemNomesRapido_();
+    if (sems.indexOf(p) < 0) sems = ccSemNomesRapido_(true);          // pode ser um período recém-criado
     if (sems.indexOf(p) < 0)
       return { success: false, message: 'O período ' + p + ' não está cadastrado nos Períodos letivos do sistema de Atendimentos.' };
-    if (String(u.Semestre || '') !== p) ccUpd_('USUARIOS', u._row, { Semestre: p });   // só grava quando mudou
+    var k = 'cc_ps_' + email, ant = null;
+    try { ant = cache.get(k); } catch (e) { }
+    if (ant !== p) {                                                   // preferência diferente da última gravada
+      try {
+        var u = ccUser_(email);
+        if (!u) return sessao;
+        if (String(u.Semestre || '') !== p) ccUpd_('USUARIOS', u._row, { Semestre: p });   // só grava quando mudou
+        try { cache.put(k, p, 21600); } catch (e) { }
+      } catch (e) { if (!ccTransit_(e)) throw e; }
+    }
     return { success: true };
-  } catch(e) { return { success: false, message: e.message }; }
+  } catch(e) { return { success: false, temp: ccTransit_(e), message: ccTransit_(e) ? 'O servidor demorou para responder. Tente novamente.' : e.message }; }
 }
 
 // Conteúdo da tela do Call Center (arquivo HTML "CallCenter" do projeto)
@@ -479,15 +519,16 @@ function ccBase_(r, sem, fresh) {
   if (!fresh) { const c = ccCacheGet_(chave); if (c && c.alunos) return c; }
   const sb = ccOpen_(ccId_(r.IdBase));
   const bsh = sb.getSheetByName('BASE GERAL') || sb.getSheets()[0];
-  const base = bsh.getDataRange().getValues();
-  const h0 = 1; // cabeçalhos na linha 2; dados a partir da linha 3
+  // Lê SÓ as colunas usadas (A até BD = 56; a aba vai até DF) e só a partir da linha 3 (cabeçalhos na linha 2): metade das células
+  const lr = bsh.getLastRow(), nc = Math.min(CC_BASE_COLS, bsh.getMaxColumns());
+  const base = lr >= 3 ? bsh.getRange(3, 1, lr - 2, nc).getValues() : [];
   const comp = r.IdCallCenter ? ccComp_(r.IdCallCenter) : {};
   const alunos = [], light = [], adit = [], outros = [], st0 = {}, listas = {};
   // "Outros status" só interessa para quem tem responsável: guardar só esses mantém o cache pequeno e a abertura rápida
   const comResp = {};
   try { ccTab_('RESPONSAVEIS', ccSsReg_(sem)).forEach(x => { if (String(x.Semestre) === String(sem) && String(x.Email || '').trim()) comResp[x.CPF] = 1; }); } catch (e) { }
   let tot = 0;
-  for (let i = h0 + 1; i < base.length; i++) {
+  for (let i = 0; i < base.length; i++) {
     const v = base[i], nome = String(v[3]).trim();
     if (!nome) continue;
     const st = ccCanon_(v[40]);
@@ -515,7 +556,7 @@ function ccBase_(r, sem, fresh) {
     if (st === CC_ST[1] && comp[cpf]) al.banco = comp[cpf];
     alunos.push(al);
   }
-  const out = { alunos: alunos, light: light, adit: adit, outros: outros, diag: { aba: bsh.getName(), linhas: base.length, cab: h0 + 1, status: st0, total: tot, indicador: light.length }, ts: Date.now() };
+  const out = { alunos: alunos, light: light, adit: adit, outros: outros, diag: { aba: bsh.getName(), linhas: lr, cab: 2, status: st0, total: tot, indicador: light.length }, ts: Date.now() };
   ccCachePut_(chave, out, 600);
   Object.keys(listas).forEach(k => ccCachePut_(chave + 'L' + CC_STATUS7.indexOf(k), listas[k], 600));   // uma chave de cache por status (mantém cada parte pequena)
   out.listas = listas;
